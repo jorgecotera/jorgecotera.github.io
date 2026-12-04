@@ -173,7 +173,7 @@ main a:hover img,main figure:hover img,main article:hover img{transform:none!imp
   .photo-caption strong{font-size:16px!important;line-height:1.1!important}
   .slider-controls{bottom:2px!important;left:6px!important;right:6px!important}
   .quick-access{margin-top:2px!important;padding-top:4px!important;padding-bottom:6px!important;gap:5px!important}
-  .quick-links a,.autosinai-shortcut,.qr-shortcut{height:27px!important;min-height:27px!important}
+  .quick-links a,.autosinai-shortcut,.pantalla-shortcut,.qr-shortcut{height:27px!important;min-height:27px!important}
   .ticker{height:32px!important;font-size:9.5px!important}
 
   /* Wayra en portada: separada de los botones y con la misma anchura de la columna de texto. */
