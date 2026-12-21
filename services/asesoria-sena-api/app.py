@@ -1,11 +1,13 @@
-import io, os, re, sqlite3, unicodedata
-from datetime import datetime, timezone
+import io, os, re, sqlite3, unicodedata, smtplib, ssl, json, threading
+from email.mime.text import MIMEText
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from flask import Flask, request, jsonify, send_file, abort
 from openpyxl import Workbook
 from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from werkzeug.utils import secure_filename
+from pywebpush import webpush, WebPushException
 
 app=Flask(__name__)
 DB=Path(os.environ.get('DB_PATH','/data/asesoria.sqlite3'))
@@ -13,6 +15,16 @@ UPLOAD_DIR=Path(os.environ.get('UPLOAD_DIR','/uploads'))
 ADMIN_KEY=os.environ.get('ADMIN_KEY','')
 ALLOWED_ORIGIN='https://jorgecotera.github.io'
 MAX_UPLOAD=5*1024*1024
+
+# --- Avisos: correo y notificaciones push (opcionales; si no estan configurados, no se envian) ---
+VAPID_PRIVATE_KEY_PATH=os.environ.get('VAPID_PRIVATE_KEY_PATH','/data/vapid_private_key.pem')
+VAPID_SUB=os.environ.get('VAPID_SUB','mailto:sena.jorgecotera@gmail.com')
+SMTP_HOST=os.environ.get('SMTP_HOST','smtp.gmail.com')
+SMTP_PORT=int(os.environ.get('SMTP_PORT','587'))
+SMTP_USER=os.environ.get('SMTP_USER','')
+SMTP_PASSWORD=os.environ.get('SMTP_PASSWORD','')
+SMTP_TO=os.environ.get('SMTP_TO','sena.jorgecotera@gmail.com')
+ADMIN_WA_CONTACT_NAME=os.environ.get('ADMIN_WA_NAME','Jorge Alonso Cotera')
 
 SCHEMA='''
 CREATE TABLE IF NOT EXISTS solicitudes(
@@ -40,6 +52,12 @@ CREATE TABLE IF NOT EXISTS solicitudes(
 );
 CREATE INDEX IF NOT EXISTS idx_solicitudes_fecha ON solicitudes(fecha_atencion);
 CREATE INDEX IF NOT EXISTS idx_solicitudes_pago ON solicitudes(pago_estado);
+CREATE TABLE IF NOT EXISTS push_subscriptions(
+ endpoint TEXT PRIMARY KEY,
+ p256dh TEXT NOT NULL,
+ auth TEXT NOT NULL,
+ created_at TEXT NOT NULL
+);
 '''
 
 def conn():
@@ -77,6 +95,76 @@ def valid_date(v):
     try: datetime.strptime(v,'%Y-%m-%d'); return True
     except Exception: return False
 
+def normalize_wa_number(telefono):
+    """Deja solo digitos y antepone el indicativo de Colombia (57) cuando falta."""
+    digits=re.sub(r'\D','',telefono or '')
+    if not digits: return None
+    if digits.startswith('57') and len(digits)>=11: return digits
+    if digits.startswith('0057'): return digits[2:]
+    if len(digits)==10 and digits.startswith('3'): return '57'+digits
+    return digits
+
+def build_wa_link(nombre,telefono,code,programa):
+    numero=normalize_wa_number(telefono)
+    if not numero: return None
+    primer_nombre=(nombre or '').strip().split(' ')[0] or 'Estimado(a)'
+    mensaje=(f"Hola {primer_nombre}, soy {ADMIN_WA_CONTACT_NAME}, del servicio de Preparacion SENA. "
+             f"Recibi tu solicitud (codigo {code}) para {programa}. Quedo atento(a) para coordinar los detalles.")
+    import urllib.parse
+    return f"https://wa.me/{numero}?text={urllib.parse.quote(mensaje)}"
+
+def send_admin_email(subject,body_text):
+    if not (SMTP_USER and SMTP_PASSWORD and SMTP_TO):
+        app.logger.info('Correo de aviso omitido: SMTP no configurado.')
+        return
+    def _send():
+        try:
+            msg=MIMEText(body_text,'plain','utf-8')
+            msg['Subject']=subject; msg['From']=SMTP_USER; msg['To']=SMTP_TO
+            ctx=ssl.create_default_context()
+            with smtplib.SMTP(SMTP_HOST,SMTP_PORT,timeout=15) as server:
+                server.starttls(context=ctx)
+                server.login(SMTP_USER,SMTP_PASSWORD)
+                server.sendmail(SMTP_USER,[SMTP_TO],msg.as_string())
+        except Exception as e:
+            app.logger.warning(f'No se pudo enviar el correo de aviso: {e}')
+    threading.Thread(target=_send,daemon=True).start()
+
+def send_push_to_admins(title,body,url):
+    if not Path(VAPID_PRIVATE_KEY_PATH).is_file():
+        app.logger.info('Notificacion push omitida: VAPID no configurado.')
+        return
+    def _send():
+        payload=json.dumps({'title':title,'body':body,'url':url})
+        with conn() as c:
+            subs=[dict(r) for r in c.execute('SELECT * FROM push_subscriptions')]
+        for sub in subs:
+            subscription_info={'endpoint':sub['endpoint'],'keys':{'p256dh':sub['p256dh'],'auth':sub['auth']}}
+            try:
+                webpush(subscription_info=subscription_info,data=payload,
+                        vapid_private_key=VAPID_PRIVATE_KEY_PATH,
+                        vapid_claims={'sub':VAPID_SUB})
+            except WebPushException as e:
+                status=getattr(e.response,'status_code',None)
+                if status in (404,410):
+                    with conn() as c: c.execute('DELETE FROM push_subscriptions WHERE endpoint=?',(sub['endpoint'],))
+                else:
+                    app.logger.warning(f'Fallo al enviar notificacion push: {e}')
+    threading.Thread(target=_send,daemon=True).start()
+
+def notify_new_request(code,nombre,telefono,programa,fecha,familiar,correo):
+    wa_link=build_wa_link(nombre,telefono,code,programa)
+    body_lines=[
+        f'Codigo: {code}', f'Nombre: {nombre}', f'Telefono: {telefono}',
+        f'Acudiente/familiar: {familiar or "-"}', f'Correo: {correo or "-"}',
+        f'Programa: {programa}', f'Fecha de atencion: {fecha}',
+    ]
+    if wa_link: body_lines.append(f'Responder por WhatsApp: {wa_link}')
+    body_lines.append('')
+    body_lines.append('Panel: https://jorgecotera.github.io/redesign-b/gestion-asesoria-sena.html')
+    send_admin_email(f'Nueva solicitud SENA: {code}', '\n'.join(body_lines))
+    send_push_to_admins(f'Nueva solicitud SENA: {nombre}', f'{programa} · {fecha} · {code}', wa_link or 'https://jorgecotera.github.io/redesign-b/gestion-asesoria-sena.html')
+
 @app.get('/health')
 def health(): return jsonify(ok=True,service='asesoria-sena')
 
@@ -94,9 +182,10 @@ def create_request():
     receipt=request.files.get('comprobante')
     saved=None
     ts=now()
+    familiar=clean(f.get('familiar'),180); correo=clean(f.get('correo'),180)
     with conn() as c:
         cur=c.execute('''INSERT INTO solicitudes(nombre,familiar,telefono,correo,programa,fecha_atencion,documento_tipo,documento_numero,pago_declarado,pago_metodo,pago_referencia,pago_estado,estado,observaciones,consentimiento_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(
-          nombre,clean(f.get('familiar'),180),telefono,clean(f.get('correo'),180),programa,fecha,
+          nombre,familiar,telefono,correo,programa,fecha,
           clean(f.get('documento_tipo'),30),clean(f.get('documento_numero'),60),declared,
           clean(f.get('pago_metodo'),40),clean(f.get('referencia'),120),pago_estado,'solicitud_recibida',clean(f.get('observaciones'),1500),ts,ts,ts))
         rid=cur.lastrowid
@@ -109,6 +198,10 @@ def create_request():
             if ext not in ('.jpg','.jpeg','.png','.webp','.pdf'): return jsonify(error='Formato de comprobante no permitido.'),400
             saved=f'{code}{ext}'; receipt.save(UPLOAD_DIR/saved)
             c.execute('UPDATE solicitudes SET comprobante_path=? WHERE id=?',(saved,rid))
+    try:
+        notify_new_request(code,nombre,telefono,programa,fecha,familiar,correo)
+    except Exception as e:
+        app.logger.warning(f'No se pudieron enviar los avisos de la solicitud {code}: {e}')
     return jsonify(ok=True,code=code,status='pendiente_verificacion' if pago_estado!='pendiente' else 'pendiente'),201
 
 @app.get('/admin/solicitudes')
@@ -117,9 +210,14 @@ def list_requests():
     sql='SELECT * FROM solicitudes WHERE 1=1'; args=[]
     if fecha: sql+=' AND fecha_atencion=?'; args.append(fecha)
     if estado: sql+=' AND pago_estado=?'; args.append(estado)
-    sql+=' ORDER BY fecha_atencion, CASE WHEN pago_verificado_at IS NULL THEN 1 ELSE 0 END, pago_verificado_at, created_at'
+    # Prioridad: lo no atendido primero, luego lo mas proximo a atenderse.
+    sql+=""" ORDER BY
+      CASE estado WHEN 'solicitud_recibida' THEN 0 WHEN 'confirmado' THEN 1 WHEN 'atendido' THEN 2 ELSE 3 END,
+      fecha_atencion ASC, created_at ASC"""
     with conn() as c: rows=[dict(r) for r in c.execute(sql,args)]
-    for r in rows: r['has_comprobante']=bool(r.pop('comprobante_path',None))
+    for r in rows:
+        r['has_comprobante']=bool(r.pop('comprobante_path',None))
+        r['wa_link']=build_wa_link(r['nombre'],r['telefono'],r['code'],r['programa'])
     return jsonify(items=rows)
 
 @app.get('/admin/solicitudes/<int:rid>/comprobante')
@@ -158,7 +256,28 @@ def summary():
         total=c.execute('SELECT COUNT(*) FROM solicitudes'+where,args).fetchone()[0]
         conf=c.execute("SELECT COUNT(*) FROM solicitudes"+where+(" AND" if where else " WHERE")+" pago_estado='confirmado'",args).fetchone()[0]
         pending=c.execute("SELECT COUNT(*) FROM solicitudes"+where+(" AND" if where else " WHERE")+" pago_estado IN ('pendiente','pendiente_verificacion')",args).fetchone()[0]
-    return jsonify(total=total,confirmados=conf,pendientes=pending,valor_confirmado=conf*100000)
+        recibidas=c.execute("SELECT COUNT(*) FROM solicitudes"+where+(" AND" if where else " WHERE")+" estado='solicitud_recibida'",args).fetchone()[0]
+        atendidas=c.execute("SELECT COUNT(*) FROM solicitudes"+where+(" AND" if where else " WHERE")+" estado='atendido'",args).fetchone()[0]
+        canceladas=c.execute("SELECT COUNT(*) FROM solicitudes"+where+(" AND" if where else " WHERE")+" estado='cancelado'",args).fetchone()[0]
+    return jsonify(total=total,confirmados=conf,pendientes=pending,recibidas=recibidas,atendidas=atendidas,canceladas=canceladas,valor_confirmado=conf*100000)
+
+@app.post('/admin/push-subscribe')
+def push_subscribe():
+    admin_required(); data=request.get_json(silent=True) or {}
+    endpoint=clean(data.get('endpoint'),500); keys=data.get('keys') or {}
+    p256dh=clean(keys.get('p256dh'),400); auth=clean(keys.get('auth'),200)
+    if not (endpoint and p256dh and auth): return jsonify(error='Suscripción incompleta.'),400
+    with conn() as c:
+        c.execute('INSERT OR REPLACE INTO push_subscriptions(endpoint,p256dh,auth,created_at) VALUES(?,?,?,?)',(endpoint,p256dh,auth,now()))
+    return jsonify(ok=True),201
+
+@app.post('/admin/push-unsubscribe')
+def push_unsubscribe():
+    admin_required(); data=request.get_json(silent=True) or {}
+    endpoint=clean(data.get('endpoint'),500)
+    if endpoint:
+        with conn() as c: c.execute('DELETE FROM push_subscriptions WHERE endpoint=?',(endpoint,))
+    return jsonify(ok=True)
 
 MONTHS=['','Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
 DAYS=['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo']

@@ -24,6 +24,7 @@
   <div class="admin-tools">
     <label>Fecha de atención<input id="admin-date" type="date"></label>
     <button id="admin-refresh">Actualizar</button>
+    <button id="admin-notify" class="secondary">🔔 Activar notificaciones</button>
     <button id="admin-export-day">Descargar Excel de la fecha</button>
     <button id="admin-export-all" class="secondary">Descargar Excel general</button>
   </div>
@@ -33,8 +34,16 @@
     <article><span>Pendientes</span><strong id="kpi-pending">0</strong></article>
     <article><span>Valor confirmado</span><strong id="kpi-value">$0</strong></article>
   </div>
+  <div class="admin-filters" id="admin-filters" role="group" aria-label="Filtros rápidos">
+    <button data-filter="todos" class="active">Todos <span id="f-todos">0</span></button>
+    <button data-filter="proximos">Próximos (48h) <span id="f-proximos">0</span></button>
+    <button data-filter="pendientes">Pendientes <span id="f-pendientes">0</span></button>
+    <button data-filter="confirmado">Confirmados <span id="f-confirmado">0</span></button>
+    <button data-filter="atendido">Atendidos <span id="f-atendido">0</span></button>
+    <button data-filter="cancelado">Cancelados <span id="f-cancelado">0</span></button>
+  </div>
   <p class="admin-status" id="admin-status" role="status"></p>
-  <div class="admin-table-wrap"><table><thead><tr><th>Solicitud</th><th>Nombre</th><th>Teléfono</th><th>Programa</th><th>Fecha</th><th>Pago</th><th>Comprobante</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="admin-rows"></tbody></table></div>
+  <div class="admin-table-wrap"><table><thead><tr><th>Solicitud</th><th>Nombre</th><th>Teléfono</th><th>Programa</th><th>Fecha</th><th>Pago</th><th>Comprobante</th><th>Estado</th><th>WhatsApp</th><th>Acciones</th></tr></thead><tbody id="admin-rows"></tbody></table></div>
 </section>
 </main>
 <script src="gestion-asesoria-sena.js"></script>
