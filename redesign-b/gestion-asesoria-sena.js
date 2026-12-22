@@ -10,10 +10,17 @@ const statusBox=document.querySelector('#admin-status');
 const rowsBox=document.querySelector('#admin-rows');
 const notifyBtn=document.querySelector('#admin-notify');
 const filtersBox=document.querySelector('#admin-filters');
+const alertBanner=document.querySelector('#admin-alert-banner');
+const alertText=document.querySelector('#admin-alert-text');
+const alertWa=document.querySelector('#admin-alert-wa');
 let adminKey=sessionStorage.getItem('senaAdminKey')||'';
 let lastItems=[];
 let activeFilter='todos';
 let refreshTimer=null;
+let lastMaxId=null;
+let audioCtx=null;
+let titleFlashTimer=null;
+const baseTitle=document.title;
 const money=new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:0});
 function esc(value){return String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
 function headers(){return {'X-Admin-Key':adminKey};}
@@ -24,7 +31,57 @@ async function api(path,options={}){
   return response;
 }
 function showConsole(){login.hidden=true;consoleBox.hidden=false;startAutoRefresh();}
-function showLogin(msg=''){consoleBox.hidden=true;login.hidden=false;loginStatus.textContent=msg;stopAutoRefresh();}
+function showLogin(msg=''){consoleBox.hidden=true;login.hidden=false;loginStatus.textContent=msg;stopAutoRefresh();stopTitleFlash();}
+
+// --- Alarma propia del sitio: no depende de los avisos del sistema operativo ---
+function beep(times=3){
+  try{
+    audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();
+    if(audioCtx.state==='suspended')audioCtx.resume();
+    let t=audioCtx.currentTime;
+    for(let i=0;i<times;i++){
+      const osc=audioCtx.createOscillator(); const gain=audioCtx.createGain();
+      osc.type='sine'; osc.frequency.value=880;
+      gain.gain.setValueAtTime(0.0001,t);
+      gain.gain.exponentialRampToValueAtTime(0.35,t+0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001,t+0.3);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(t); osc.stop(t+0.32);
+      t+=0.4;
+    }
+  }catch(e){/* el navegador puede bloquear audio sin interacción previa */}
+}
+function unlockAudio(){try{audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();if(audioCtx.state==='suspended')audioCtx.resume();}catch(e){}}
+function startTitleFlash(msg){
+  stopTitleFlash();
+  let on=false;
+  titleFlashTimer=setInterval(()=>{document.title=on?baseTitle:msg;on=!on;},900);
+  const stop=()=>stopTitleFlash();
+  window.addEventListener('focus',stop,{once:true});
+  document.addEventListener('visibilitychange',function vis(){if(document.visibilityState==='visible'){stop();document.removeEventListener('visibilitychange',vis);}});
+}
+function stopTitleFlash(){if(titleFlashTimer){clearInterval(titleFlashTimer);titleFlashTimer=null;}document.title=baseTitle;}
+function showAlertBanner(mensaje,waLink){
+  alertText.textContent=mensaje;
+  if(waLink){alertWa.href=waLink;alertWa.hidden=false;}else{alertWa.hidden=true;}
+  alertBanner.hidden=false;
+}
+document.querySelector('#admin-alert-dismiss')?.addEventListener('click',()=>{alertBanner.hidden=true;});
+function checkForNewRequests(items){
+  const ids=items.map(r=>Number(r.id)).filter(n=>!isNaN(n));
+  const maxId=ids.length?Math.max(...ids):0;
+  if(lastMaxId!==null&&maxId>lastMaxId){
+    const nuevas=items.filter(r=>Number(r.id)>lastMaxId).sort((a,b)=>Number(a.id)-Number(b.id));
+    const ultima=nuevas[nuevas.length-1];
+    const mensaje=nuevas.length===1
+      ?`¡Nueva solicitud! ${ultima.nombre} · ${ultima.programa} · ${ultima.code}`
+      :`¡${nuevas.length} solicitudes nuevas! La más reciente: ${ultima.nombre} · ${ultima.code}`;
+    beep(3);
+    startTitleFlash(`🔴 Nueva solicitud — Gestión SENA`);
+    showAlertBanner(mensaje,ultima.wa_link||null);
+  }
+  lastMaxId=maxId;
+}
 
 // --- Prioridad y ventanas de tiempo ---
 function hoursUntil(fechaStr){
@@ -78,6 +135,7 @@ async function load(){
     document.querySelector('#kpi-pending').textContent=sum.pendientes;
     document.querySelector('#kpi-value').textContent=money.format(sum.valor_confirmado);
     lastItems=list.items||[];
+    checkForNewRequests(lastItems);
     updateFilterCounts(lastItems);
     renderRows();
     statusBox.textContent=`${lastItems.length} registros cargados · actualizado ${new Date().toLocaleTimeString('es-CO')}.`;
@@ -97,7 +155,7 @@ filtersBox?.addEventListener('click',e=>{
   renderRows();
 });
 
-loginForm?.addEventListener('submit',async e=>{e.preventDefault();adminKey=keyInput.value.trim();try{await api('/admin/resumen');sessionStorage.setItem('senaAdminKey',adminKey);showConsole();load();}catch(err){showLogin(err.message);}});
+loginForm?.addEventListener('submit',async e=>{e.preventDefault();unlockAudio();adminKey=keyInput.value.trim();try{await api('/admin/resumen');sessionStorage.setItem('senaAdminKey',adminKey);showConsole();load();}catch(err){showLogin(err.message);}});
 document.querySelector('#admin-refresh')?.addEventListener('click',load);
 dateInput?.addEventListener('change',load);
 document.querySelector('#admin-logout')?.addEventListener('click',()=>{adminKey='';sessionStorage.removeItem('senaAdminKey');showLogin('Sesión cerrada.');});
@@ -134,5 +192,7 @@ async function enablePush(){
   }catch(err){statusBox.textContent='No se pudo activar: '+err.message;}
 }
 notifyBtn?.addEventListener('click',enablePush);
+
+consoleBox?.addEventListener('click',unlockAudio,{once:true});
 
 if(adminKey){showConsole();load();}
