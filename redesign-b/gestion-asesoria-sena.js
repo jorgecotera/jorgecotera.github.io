@@ -34,19 +34,19 @@ function showConsole(){login.hidden=true;consoleBox.hidden=false;startAutoRefres
 function showLogin(msg=''){consoleBox.hidden=true;login.hidden=false;loginStatus.textContent=msg;stopAutoRefresh();stopTitleFlash();}
 
 // --- Alarma propia del sitio: no depende de los avisos del sistema operativo ---
-function beep(times=3){
+function beep(times=1){
   try{
     audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();
     if(audioCtx.state==='suspended')audioCtx.resume();
     let t=audioCtx.currentTime;
     for(let i=0;i<times;i++){
       const osc=audioCtx.createOscillator(); const gain=audioCtx.createGain();
-      osc.type='sine'; osc.frequency.value=880;
+      osc.type='sine'; osc.frequency.value=660;
       gain.gain.setValueAtTime(0.0001,t);
-      gain.gain.exponentialRampToValueAtTime(0.35,t+0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001,t+0.3);
+      gain.gain.exponentialRampToValueAtTime(0.16,t+0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001,t+0.28);
       osc.connect(gain); gain.connect(audioCtx.destination);
-      osc.start(t); osc.stop(t+0.32);
+      osc.start(t); osc.stop(t+0.3);
       t+=0.4;
     }
   }catch(e){/* el navegador puede bloquear audio sin interacción previa */}
@@ -76,8 +76,8 @@ function checkForNewRequests(items){
     const mensaje=nuevas.length===1
       ?`¡Nueva solicitud! ${ultima.nombre} · ${ultima.programa} · ${ultima.code}`
       :`¡${nuevas.length} solicitudes nuevas! La más reciente: ${ultima.nombre} · ${ultima.code}`;
-    beep(3);
-    startTitleFlash(`🔴 Nueva solicitud — Gestión SENA`);
+    beep(1);
+    startTitleFlash(`(1) Nueva solicitud — Gestión SENA`);
     showAlertBanner(mensaje,ultima.wa_link||null);
   }
   lastMaxId=maxId;

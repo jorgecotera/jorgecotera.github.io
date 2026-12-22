@@ -13,9 +13,11 @@ tr.row-urgente{background:#fff8e1}
 /* Respuesta directa por WhatsApp */
 .wa-link{display:inline-block;background:#25d366;color:#0f3d20!important;padding:7px 10px;font-size:11px;font-weight:800;border-radius:6px;text-decoration:none;white-space:nowrap}
 .wa-link:hover{filter:brightness(.95)}
-/* Alarma propia del sitio para solicitudes nuevas */
-.admin-alert-banner{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:#c0392b;color:#fff;border:2px solid #171717;padding:16px 20px;margin-bottom:22px;font-weight:800;font-size:15px;animation:alertPulse 1.2s ease-in-out infinite}
+/* El atributo hidden del navegador debe ganar siempre, sin importar que otra
+   regla de esta hoja le ponga display:flex/inline-block al mismo elemento. */
+[hidden]{display:none!important}
+/* Alarma propia del sitio para solicitudes nuevas: discreta, no una alarma */
+.admin-alert-banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#fff8e1;color:#171717;border:1px solid #171717;border-left:4px solid #c81920;padding:10px 16px;margin-bottom:20px;font-size:13px}
 .admin-alert-banner span{flex:1 1 auto}
-.admin-alert-banner .wa-link{background:#fff;color:#171717!important}
-.admin-alert-banner button{border:0;background:#171717;color:#fff;padding:10px 16px;font-weight:800;cursor:pointer;border-radius:6px}
-@keyframes alertPulse{0%,100%{box-shadow:0 0 0 0 rgba(192,57,43,.6)}50%{box-shadow:0 0 0 10px rgba(192,57,43,0)}}
+.admin-alert-banner .wa-link{padding:5px 10px;font-size:10px}
+.admin-alert-banner button{border:1px solid #171717;background:#fff;color:#171717;padding:6px 12px;font-size:11px;font-weight:800;cursor:pointer;border-radius:6px}
